@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "598170152206",
+    "project_id": "database-wash-go",
+    "storage_bucket": "database-wash-go.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:598170152206:android:8646d278bcb610a9fc3b5f",
+        "android_client_info": {
+          "package_name": "com.example.aplikasi_pami"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCeOhiATvzx1jDlOMQpbU-4lE1T-q2_gRM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
