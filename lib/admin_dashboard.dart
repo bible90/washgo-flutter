@@ -270,12 +270,15 @@ const BoxDecoration _bottomSheetDecoration = BoxDecoration(
   borderRadius: BorderRadius.vertical(top: Radius.circular(36)),
 );
 
+// Periode filter pembukuan transaksi.
+enum _PeriodeRekap { harian, mingguan, bulanan, semua }
+
 // ============================================================
 // DASHBOARD ADMIN
 // ============================================================
 
-// Halaman utama admin: Kelola Antrean dan Profil Admin, dengan drawer
-// dan navbar bawah. Data pesanan datang dari transaksiList milik induk.
+// Halaman utama admin: Kelola Antrean, Pembukuan, dan Profil Admin,
+// dengan drawer dan navbar bawah.
 class AdminDashboard extends StatefulWidget {
   final List<TransaksiLaundry> transaksiList;
   final VoidCallback onDataChanged;
@@ -291,7 +294,7 @@ class AdminDashboard extends StatefulWidget {
 }
 
 class _AdminDashboardState extends State<AdminDashboard> {
-  // Tab aktif: 0 = kelola antrean, 1 = profil admin.
+  // Tab aktif: 0 = kelola antrean, 1 = rekap pembukuan, 2 = profil admin.
   int _currentIndex = 0;
 
   // Key untuk membuka drawer dari tombol menu di brand bar.
@@ -301,6 +304,25 @@ class _AdminDashboardState extends State<AdminDashboard> {
   String _filter = 'Semua';
   String _query = '';
   final _searchController = TextEditingController();
+
+  // State filter periode pembukuan.
+  _PeriodeRekap _periode = _PeriodeRekap.harian;
+  DateTime _selectedDate = DateTime.now();
+
+  static const List<String> _namaBulan = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'Mei',
+    'Jun',
+    'Jul',
+    'Agu',
+    'Sep',
+    'Okt',
+    'Nov',
+    'Des',
+  ];
 
   // Daftar opsi status (urutan = tahapan proses)
   final List<String> _statusOptions = [
@@ -331,11 +353,102 @@ class _AdminDashboardState extends State<AdminDashboard> {
     return 'Rp $result';
   }
 
+  String _formatTanggal(DateTime dt) {
+    final jam = dt.hour.toString().padLeft(2, '0');
+    final menit = dt.minute.toString().padLeft(2, '0');
+    return '${dt.day} ${_namaBulan[dt.month - 1]} ${dt.year} • $jam:$menit';
+  }
+
+  String _formatTanggalSingkat(DateTime dt) {
+    return '${dt.day} ${_namaBulan[dt.month - 1]} ${dt.year}';
+  }
+
+  // Awal minggu (Senin) dari tanggal terpilih.
+  DateTime _startOfWeek(DateTime dt) {
+    final dateOnly = DateTime(dt.year, dt.month, dt.day);
+    return dateOnly.subtract(Duration(days: dateOnly.weekday - 1));
+  }
+
+  // Transaksi terfilter sesuai periode pembukuan (Harian / Mingguan / Bulanan / Semua).
+  List<TransaksiLaundry> get _transaksiRekap {
+    return widget.transaksiList.where((item) {
+      final t = item.tanggal;
+      switch (_periode) {
+        case _PeriodeRekap.harian:
+          return t.year == _selectedDate.year &&
+              t.month == _selectedDate.month &&
+              t.day == _selectedDate.day;
+        case _PeriodeRekap.mingguan:
+          final start = _startOfWeek(_selectedDate);
+          final end = start.add(const Duration(days: 7));
+          return !t.isBefore(start) && t.isBefore(end);
+        case _PeriodeRekap.bulanan:
+          return t.year == _selectedDate.year && t.month == _selectedDate.month;
+        case _PeriodeRekap.semua:
+          return true;
+      }
+    }).toList()
+      ..sort((a, b) => b.tanggal.compareTo(a.tanggal));
+  }
+
+  String get _labelPeriodeAktif {
+    switch (_periode) {
+      case _PeriodeRekap.harian:
+        final now = DateTime.now();
+        final isToday = now.year == _selectedDate.year &&
+            now.month == _selectedDate.month &&
+            now.day == _selectedDate.day;
+        return isToday
+            ? 'Hari Ini (${_formatTanggalSingkat(_selectedDate)})'
+            : _formatTanggalSingkat(_selectedDate);
+      case _PeriodeRekap.mingguan:
+        final start = _startOfWeek(_selectedDate);
+        final end = start.add(const Duration(days: 6));
+        return '${start.day} ${_namaBulan[start.month - 1]} - ${end.day} ${_namaBulan[end.month - 1]} ${end.year}';
+      case _PeriodeRekap.bulanan:
+        return 'Bulan ${_namaBulan[_selectedDate.month - 1]} ${_selectedDate.year}';
+      case _PeriodeRekap.semua:
+        return 'Semua Riwayat Transaksi';
+    }
+  }
+
+  void _geserPeriode(int step) {
+    setState(() {
+      switch (_periode) {
+        case _PeriodeRekap.harian:
+          _selectedDate = _selectedDate.add(Duration(days: step));
+          break;
+        case _PeriodeRekap.mingguan:
+          _selectedDate = _selectedDate.add(Duration(days: 7 * step));
+          break;
+        case _PeriodeRekap.bulanan:
+          _selectedDate = DateTime(
+            _selectedDate.year,
+            _selectedDate.month + step,
+            1,
+          );
+          break;
+        case _PeriodeRekap.semua:
+          break;
+      }
+    });
+  }
+
+  Future<void> _pilihTanggalManual() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime(2024),
+      lastDate: DateTime(2030),
+    );
+    if (picked != null) {
+      setState(() => _selectedDate = picked);
+    }
+  }
+
   // Urutan tahap dari teks status (0-4). Status tak dikenal dianggap tahap 0.
   int _statusIndex(String status) {
-    // Cari posisi status di daftar tahapan; -1 berarti tidak ditemukan.
     final i = _statusOptions.indexOf(status);
-    // Status tak dikenal dianggap tahap awal.
     return i < 0 ? 0 : i;
   }
 
@@ -386,17 +499,13 @@ class _AdminDashboardState extends State<AdminDashboard> {
 
   // Daftar pesanan setelah disaring status dan pencarian (nama / nomor pesanan).
   List<TransaksiLaundry> get _filtered {
-    // Kata kunci pencarian dinormalkan agar tidak sensitif huruf besar-kecil.
     final q = _query.trim().toLowerCase();
     return widget.transaksiList.where((o) {
-      // Lolos filter status jika 'Semua' atau status pesanan sama dengan filter.
       final cocokStatus = _filter == 'Semua' ||
           _statusOptions[_statusIndex(o.status)] == _filter;
-      // Lolos pencarian jika kosong, atau cocok dengan nomor pesanan / nama pelanggan.
       final cocokCari = q.isEmpty ||
           o.id.toLowerCase().contains(q) ||
           o.namaPelanggan.toLowerCase().contains(q);
-      // Pesanan hanya ditampilkan jika lolos filter status DAN pencarian.
       return cocokStatus && cocokCari;
     }).toList();
   }
@@ -420,7 +529,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
       );
   }
 
-  // Gaya teks dan dekorasi kolom pencarian (sama dengan form pelanggan).
   static final TextStyle _fieldTextStyle = GoogleFonts.plusJakartaSans(
     color: _textDark,
     fontSize: 14,
@@ -431,19 +539,22 @@ class _AdminDashboardState extends State<AdminDashboard> {
   // AKSI
   // ============================================================
 
-  // Mengubah status satu pesanan lalu memberi tahu induk agar data tersimpan.
   void _updateStatus(TransaksiLaundry item, String statusBaru) {
     setState(() {
-      // Ubah status langsung pada objek pesanan.
       item.status = statusBaru;
     });
-    // Beri tahu induk agar data tersimpan, lalu tampilkan konfirmasi.
     widget.onDataChanged();
     _snack('${item.id} diubah menjadi "$statusBaru".');
   }
 
-  // Dialog konfirmasi hapus. Setelah dihapus ada tombol "Batalkan"
-  // di snackbar yang mengembalikan pesanan ke posisi semula.
+  void _tandaiLunas(TransaksiLaundry item) {
+    setState(() {
+      item.statusPembayaran = 'Lunas';
+    });
+    widget.onDataChanged();
+    _snack('Pembayaran ${item.id} ditandai Lunas.');
+  }
+
   Future<void> _konfirmasiHapus(TransaksiLaundry item) async {
     final yes = await showDialog<bool>(
       context: context,
@@ -481,9 +592,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
 
     if (yes != true || !mounted) return;
 
-    // Simpan posisi asli pesanan agar bisa dikembalikan saat 'Batalkan'.
     final index = widget.transaksiList.indexOf(item);
-    // Pesanan sudah tidak ada di daftar: tidak ada yang dihapus.
     if (index < 0) return;
 
     setState(() {
@@ -496,7 +605,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
       action: SnackBarAction(
         label: 'Batalkan',
         onPressed: () {
-          // Pastikan posisi sisip tidak melebihi panjang daftar saat ini.
           final pos = index > widget.transaksiList.length
               ? widget.transaksiList.length
               : index;
@@ -509,7 +617,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
     );
   }
 
-  // Dialog konfirmasi keluar; jika ya, kembali ke halaman sebelumnya (login).
   Future<void> _konfirmasiLogout() async {
     final yes = await showDialog<bool>(
       context: context,
@@ -548,14 +655,11 @@ class _AdminDashboardState extends State<AdminDashboard> {
     }
   }
 
-  // Bottom sheet untuk memilih status mana pun (bukan hanya tahap berikutnya).
   void _showStatusSheet(TransaksiLaundry item) {
     final current = _statusIndex(item.status);
 
     showModalBottomSheet(
       context: context,
-      // isScrollControlled + maxHeight + scroll: mencegah "bottom overflowed"
-      // di layar pendek (5 pilihan status lebih tinggi dari batas default sheet).
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: _scoped((sheetContext) {
@@ -568,88 +672,88 @@ class _AdminDashboardState extends State<AdminDashboard> {
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _sheetHandle(),
-              const SizedBox(height: 22),
-              const Text(
-                'Ubah Status Pesanan',
-                style: TextStyle(
-                  color: _textDark,
-                  fontSize: 24,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.5,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _sheetHandle(),
+                const SizedBox(height: 22),
+                const Text(
+                  'Ubah Status Pesanan',
+                  style: TextStyle(
+                    color: _textDark,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '${item.id} • ${item.namaPelanggan}',
-                style: const TextStyle(color: _textMuted, fontSize: 13.5),
-              ),
-              const SizedBox(height: 18),
-              ...List.generate(_statusOptions.length, (i) {
-                final st = _statusOptions[i];
-                final color = _getStatusColor(st);
-                final selected = i == current;
+                const SizedBox(height: 6),
+                Text(
+                  '${item.id} • ${item.namaPelanggan}',
+                  style: const TextStyle(color: _textMuted, fontSize: 13.5),
+                ),
+                const SizedBox(height: 18),
+                ...List.generate(_statusOptions.length, (i) {
+                  final st = _statusOptions[i];
+                  final color = _getStatusColor(st);
+                  final selected = i == current;
 
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Material(
-                    color: selected ? color.withOpacity(0.10) : _background,
-                    borderRadius: BorderRadius.circular(20),
-                    child: InkWell(
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Material(
+                      color: selected ? color.withOpacity(0.10) : _background,
                       borderRadius: BorderRadius.circular(20),
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        if (!selected) _updateStatus(item, st);
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 14,
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 40,
-                              height: 40,
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(13),
-                              ),
-                              child: Icon(
-                                _getStatusIcon(st),
-                                color: color,
-                                size: 22,
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Text(
-                                st,
-                                style: TextStyle(
-                                  color: _textDark,
-                                  fontSize: 14,
-                                  fontWeight: selected
-                                      ? FontWeight.w800
-                                      : FontWeight.w600,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () {
+                          Navigator.pop(sheetContext);
+                          if (!selected) _updateStatus(item, st);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 14,
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 40,
+                                height: 40,
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(13),
+                                ),
+                                child: Icon(
+                                  _getStatusIcon(st),
+                                  color: color,
+                                  size: 22,
                                 ),
                               ),
-                            ),
-                            if (selected)
-                              Icon(
-                                Icons.check_circle_rounded,
-                                color: color,
-                                size: 22,
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Text(
+                                  st,
+                                  style: TextStyle(
+                                    color: _textDark,
+                                    fontSize: 14,
+                                    fontWeight: selected
+                                        ? FontWeight.w800
+                                        : FontWeight.w600,
+                                  ),
+                                ),
                               ),
-                          ],
+                              if (selected)
+                                Icon(
+                                  Icons.check_circle_rounded,
+                                  color: color,
+                                  size: 22,
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                );
-              }),
-            ],
+                  );
+                }),
+              ],
             ),
           ),
         );
@@ -663,15 +767,22 @@ class _AdminDashboardState extends State<AdminDashboard> {
 
   @override
   Widget build(BuildContext context) {
+    Widget body;
+    if (_currentIndex == 0) {
+      body = _buildKelolaAntreanPage();
+    } else if (_currentIndex == 1) {
+      body = _buildPembukuanPage();
+    } else {
+      body = _buildProfilAdminPage();
+    }
+
     return _FontScope(
       child: Scaffold(
         key: _scaffoldKey,
         drawer: _buildDrawer(),
         backgroundColor: Colors.white,
         extendBody: true,
-        body: _currentIndex == 0
-            ? _buildKelolaAntreanPage()
-            : _buildProfilAdminPage(),
+        body: body,
         bottomNavigationBar: _buildNavBar(),
       ),
     );
@@ -681,8 +792,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
   // DRAWER
   // ============================================================
 
-  // Drawer samping: header profil admin + menu Kelola Antrean, Profil Admin,
-  // dan Keluar (dengan dialog konfirmasi).
   Widget _buildDrawer() {
     Widget item({
       required IconData icon,
@@ -798,17 +907,26 @@ class _AdminDashboardState extends State<AdminDashboard> {
             label: 'Kelola Antrean',
             selected: _currentIndex == 0,
             onTap: () {
-              Navigator.pop(context); // tutup drawer
+              Navigator.pop(context);
               setState(() => _currentIndex = 0);
+            },
+          ),
+          item(
+            icon: Icons.menu_book_rounded,
+            label: 'Pembukuan & Rekap',
+            selected: _currentIndex == 1,
+            onTap: () {
+              Navigator.pop(context);
+              setState(() => _currentIndex = 1);
             },
           ),
           item(
             icon: Icons.person_rounded,
             label: 'Profil Admin',
-            selected: _currentIndex == 1,
+            selected: _currentIndex == 2,
             onTap: () {
-              Navigator.pop(context); // tutup drawer
-              setState(() => _currentIndex = 1);
+              Navigator.pop(context);
+              setState(() => _currentIndex = 2);
             },
           ),
           const Spacer(),
@@ -819,7 +937,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
             label: 'Keluar',
             color: const Color(0xFFE05252),
             onTap: () {
-              Navigator.pop(context); // tutup drawer
+              Navigator.pop(context);
               _konfirmasiLogout();
             },
           ),
@@ -829,7 +947,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
     );
   }
 
-  // Navigasi bawah berbentuk pil dengan dua tab: Kelola Antrean dan Profil Admin.
+  // Navigasi bawah berbentuk pil dengan tiga tab: Antrean, Pembukuan, dan Profil.
   Widget _buildNavBar() {
     Widget item(int index, IconData icon, String label) {
       final selected = _currentIndex == index;
@@ -855,10 +973,10 @@ class _AdminDashboardState extends State<AdminDashboard> {
               children: [
                 Icon(
                   icon,
-                  size: 22,
+                  size: 20,
                   color: selected ? Colors.white : const Color(0xFF9AA5B5),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Flexible(
                   child: Text(
                     label,
@@ -867,7 +985,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
                     style: TextStyle(
                       color:
                           selected ? Colors.white : const Color(0xFF9AA5B5),
-                      fontSize: 12.5,
+                      fontSize: 12,
                       fontWeight:
                           selected ? FontWeight.w700 : FontWeight.w600,
                     ),
@@ -887,7 +1005,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 480),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(22, 0, 22, 14),
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
             child: Container(
               height: 64,
               padding: const EdgeInsets.all(6),
@@ -905,9 +1023,11 @@ class _AdminDashboardState extends State<AdminDashboard> {
               ),
               child: Row(
                 children: [
-                  item(0, Icons.list_alt_rounded, 'Kelola Antrean'),
-                  const SizedBox(width: 6),
-                  item(1, Icons.person_rounded, 'Profil Admin'),
+                  item(0, Icons.list_alt_rounded, 'Antrean'),
+                  const SizedBox(width: 4),
+                  item(1, Icons.menu_book_rounded, 'Pembukuan'),
+                  const SizedBox(width: 4),
+                  item(2, Icons.person_rounded, 'Profil'),
                 ],
               ),
             ),
@@ -917,7 +1037,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
     );
   }
 
-  // Brand bar di header: tombol menu (membuka drawer) + logo WashGo.
   Widget _brandBar() {
     return Row(
       children: [
@@ -972,7 +1091,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
     );
   }
 
-  // Judul bagian + subjudul kecil.
   Widget _buildSectionHeading(String title, String subtitle) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -999,8 +1117,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
   // TAB 1: KELOLA ANTREAN
   // ============================================================
 
-  // Tab antrean: header (jumlah pesanan + total nilai), ringkasan per tahap,
-  // pencarian, filter status, lalu daftar kartu pesanan.
   Widget _buildKelolaAntreanPage() {
     final list = _filtered;
 
@@ -1081,7 +1197,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
     );
   }
 
-  // Empat kartu ringkasan jumlah pesanan: Baru, Proses, Siap, Selesai.
   Widget _buildSummaryTiles() {
     Widget tile(String label, int value, Color color, IconData icon) {
       return Expanded(
@@ -1147,12 +1262,9 @@ class _AdminDashboardState extends State<AdminDashboard> {
     );
   }
 
-  // Kolom pencarian + deretan chip filter status (dengan jumlah di tiap chip).
   Widget _buildSearchAndFilter() {
-    // Chip filter: 'Semua' ditambah kelima status.
     final filters = ['Semua', ..._statusOptions];
 
-    // Jumlah pesanan untuk tiap chip filter (ditampilkan dalam tanda kurung).
     int countFor(String f) {
       if (f == 'Semua') return widget.transaksiList.length;
       return widget.transaksiList
@@ -1171,7 +1283,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
       children: [
         TextField(
           controller: _searchController,
-          // Saat mengetik, simpan kata kunci dan bangun ulang daftar.
           onChanged: (v) => setState(() => _query = v),
           style: _fieldTextStyle,
           decoration: InputDecoration(
@@ -1240,9 +1351,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
     );
   }
 
-  // Tampilan saat daftar kosong: belum ada pesanan, atau hasil filter kosong.
   Widget _buildEmpty() {
-    // Menentukan pesan kosong: karena filter/pencarian, atau memang belum ada pesanan.
     final adaFilter = _query.isNotEmpty || _filter != 'Semua';
 
     return Container(
@@ -1317,15 +1426,10 @@ class _AdminDashboardState extends State<AdminDashboard> {
     );
   }
 
-  // Kartu satu pesanan: pelanggan & status, progress bar, rincian paket/total,
-  // chip pengambilan & pembayaran, alamat/catatan, lalu tombol aksi admin
-  // (lanjut tahap berikutnya, pilih status manual, hapus).
   Widget _buildOrderCard(TransaksiLaundry item) {
     final idx = _statusIndex(item.status);
     final statusColor = _getStatusColor(item.status);
-    // Tahap terakhir = Selesai (tombol 'Lanjut' diganti label selesai).
     final isLast = idx == _statusOptions.length - 1;
-    // Pembayaran dianggap belum lunas jika teksnya mengandung kata 'belum'.
     final belumBayar = item.statusPembayaran.toLowerCase().contains('belum');
     final payColor =
         belumBayar ? const Color(0xFFD97706) : const Color(0xFF16A34A);
@@ -1370,7 +1474,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Baris atas: ikon status, nama pelanggan, nomor pesanan, chip status.
           Row(
             children: [
               Container(
@@ -1403,7 +1506,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      item.id,
+                      '${item.id} • ${_formatTanggalSingkat(item.tanggal)}',
                       style: const TextStyle(
                         color: _textMuted,
                         fontSize: 11.5,
@@ -1436,7 +1539,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
             ],
           ),
           const SizedBox(height: 16),
-          // Progress bar menunjukkan tahap ke berapa dari 5 tahap.
           TweenAnimationBuilder<double>(
             key: ValueKey('${item.id}-${item.status}'),
             tween: Tween(begin: 0, end: (idx + 1) / _statusOptions.length),
@@ -1455,7 +1557,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
             },
           ),
           const SizedBox(height: 14),
-          // Rincian paket, berat, dan total harga.
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration: BoxDecoration(
@@ -1490,7 +1591,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
             ),
           ),
           const SizedBox(height: 12),
-          // Chip metode pengambilan dan status pembayaran.
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -1509,6 +1609,15 @@ class _AdminDashboardState extends State<AdminDashboard> {
                 item.statusPembayaran,
                 payColor,
               ),
+              if (belumBayar)
+                GestureDetector(
+                  onTap: () => _tandaiLunas(item),
+                  child: infoChip(
+                    Icons.check_rounded,
+                    'Tandai Lunas',
+                    const Color(0xFF16A34A),
+                  ),
+                ),
             ],
           ),
           if (alamat.isNotEmpty) ...[
@@ -1555,7 +1664,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
             ),
           ],
           const SizedBox(height: 16),
-          // Tombol aksi: lanjut tahap (atau label selesai), ubah status, hapus.
           Row(
             children: [
               Expanded(
@@ -1652,7 +1760,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
     );
   }
 
-  // Tombol persegi kecil untuk aksi tambahan di kartu pesanan.
   Widget _squareButton({
     required IconData icon,
     required Color color,
@@ -1678,16 +1785,555 @@ class _AdminDashboardState extends State<AdminDashboard> {
   }
 
   // ============================================================
-  // TAB 2: PROFIL ADMIN
+  // TAB 2: PEMBUKUAN & REKAP (HARIAN / MINGGUAN / BULANAN)
   // ============================================================
 
-  // Tab profil admin: header avatar, statistik, informasi sistem,
-  // dan tombol keluar.
+  Widget _buildPembukuanPage() {
+    final data = _transaksiRekap;
+    final totalOmzet = data.fold<int>(0, (sum, e) => sum + e.totalHarga);
+    final totalLunas = data
+        .where((e) => e.statusPembayaran.toLowerCase() == 'lunas')
+        .fold<int>(0, (sum, e) => sum + e.totalHarga);
+    final totalBelumBayar = totalOmzet - totalLunas;
+    final totalBerat = data.fold<double>(0, (sum, e) => sum + e.beratKg);
+
+    // Rekap pemasukan per paket layanan
+    final Map<String, ({int jumlah, int omzet})> perPaket = {};
+    for (final item in data) {
+      final prev = perPaket[item.paket] ?? (jumlah: 0, omzet: 0);
+      perPaket[item.paket] = (
+        jumlah: prev.jumlah + 1,
+        omzet: prev.omzet + item.totalHarga,
+      );
+    }
+
+    return _GradientShell(
+      key: const ValueKey('pembukuan'),
+      heroBase: 280,
+      bottomPadding: 130,
+      hero: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _brandBar(),
+          const SizedBox(height: 18),
+          Text(
+            'Omzet • $_labelPeriodeAktif',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: Colors.white.withOpacity(0.84),
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            _formatRupiah(totalOmzet),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 33,
+              height: 1.15,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -1,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: _heroFinanceChip(
+                  'Sudah Lunas',
+                  _formatRupiah(totalLunas),
+                  Icons.check_circle_outline_rounded,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _heroFinanceChip(
+                  'Belum Bayar',
+                  _formatRupiah(totalBelumBayar),
+                  Icons.schedule_rounded,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Selector Periode: Harian / Mingguan / Bulanan / Semua
+          Container(
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(
+              color: _background,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Row(
+              children: [
+                _periodeChip('Harian', _PeriodeRekap.harian),
+                _periodeChip('Mingguan', _PeriodeRekap.mingguan),
+                _periodeChip('Bulanan', _PeriodeRekap.bulanan),
+                _periodeChip('Semua', _PeriodeRekap.semua),
+              ],
+            ),
+          ),
+
+          // Navigasi mundur/maju tanggal/minggu/bulan
+          if (_periode != _PeriodeRekap.semua) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: _line),
+              ),
+              child: Row(
+                children: [
+                  IconButton(
+                    onPressed: () => _geserPeriode(-1),
+                    icon: const Icon(
+                      Icons.chevron_left_rounded,
+                      color: _textDark,
+                    ),
+                  ),
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: _pilihTanggalManual,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(
+                              Icons.calendar_today_rounded,
+                              size: 15,
+                              color: _primaryDark,
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                _labelPeriodeAktif,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: _textDark,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => _geserPeriode(1),
+                    icon: const Icon(
+                      Icons.chevron_right_rounded,
+                      color: _textDark,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+
+          // 2 Kartu ringkasan jumlah transaksi & total cucian
+          Row(
+            children: [
+              Expanded(
+                child: _rekapStatCard(
+                  label: 'Total Transaksi',
+                  value: '${data.length} order',
+                  icon: Icons.receipt_long_rounded,
+                  color: _primary,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _rekapStatCard(
+                  label: 'Total Cucian',
+                  value:
+                      '${totalBerat % 1 == 0 ? totalBerat.toInt() : totalBerat.toStringAsFixed(1)} kg/pcs',
+                  icon: Icons.scale_rounded,
+                  color: const Color(0xFF0D9488),
+                ),
+              ),
+            ],
+          ),
+
+          // Rekap per Paket Layanan
+          if (perPaket.isNotEmpty) ...[
+            const SizedBox(height: 26),
+            _buildSectionHeading(
+              'Rekap Per Paket',
+              'Rincian pemasukan berdasarkan layanan',
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: _line),
+                boxShadow: _softShadow(0.05),
+              ),
+              child: Column(
+                children: perPaket.entries.map((entry) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: _primary.withOpacity(0.10),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Icon(
+                            Icons.local_laundry_service_rounded,
+                            color: _primary,
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                entry.key,
+                                style: const TextStyle(
+                                  color: _textDark,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${entry.value.jumlah} transaksi',
+                                style: const TextStyle(
+                                  color: _textMuted,
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Text(
+                          _formatRupiah(entry.value.omzet),
+                          style: const TextStyle(
+                            color: _primaryDark,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 26),
+          _buildSectionHeading(
+            'Buku Transaksi',
+            'Daftar transaksi yang tercatat pada periode ini',
+          ),
+          const SizedBox(height: 12),
+
+          if (data.isEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 34),
+              decoration: BoxDecoration(
+                color: _background,
+                borderRadius: BorderRadius.circular(28),
+              ),
+              child: Column(
+                children: [
+                  Container(
+                    width: 72,
+                    height: 72,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                      boxShadow: _softShadow(0.10),
+                    ),
+                    child: const Icon(
+                      Icons.menu_book_rounded,
+                      color: _primary,
+                      size: 34,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Belum ada transaksi',
+                    style: TextStyle(
+                      color: _textDark,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 15.5,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Tidak ada catatan transaksi pada periode yang dipilih.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: _textMuted, fontSize: 12.5),
+                  ),
+                ],
+              ),
+            )
+          else
+            ...data.map((item) {
+              final lunas = item.statusPembayaran.toLowerCase() == 'lunas';
+              final payColor =
+                  lunas ? const Color(0xFF16A34A) : const Color(0xFFD97706);
+
+              return Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(15),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: _line),
+                  boxShadow: _softShadow(0.04),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: payColor.withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Icon(
+                        lunas
+                            ? Icons.arrow_downward_rounded
+                            : Icons.hourglass_bottom_rounded,
+                        color: payColor,
+                        size: 21,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${item.id} • ${item.namaPelanggan}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: _textDark,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            '${item.paket} (${item.beratKg} kg) • ${item.status}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: _textMuted,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _formatTanggal(item.tanggal),
+                            style: const TextStyle(
+                              color: Color(0xFF9AA5B5),
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          _formatRupiah(item.totalHarga),
+                          style: const TextStyle(
+                            color: _textDark,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: payColor.withOpacity(0.12),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            item.statusPembayaran,
+                            style: TextStyle(
+                              color: payColor,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  Widget _periodeChip(String label, _PeriodeRekap value) {
+    final selected = _periode == value;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _periode = value),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          padding: const EdgeInsets.symmetric(vertical: 11),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            gradient: selected
+                ? const LinearGradient(
+                    colors: [_primary, _primaryDark],
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                  )
+                : null,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: selected ? Colors.white : _textDark,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _heroFinanceChip(String label, String amount, IconData icon) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.16),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.white.withOpacity(0.24)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: Colors.white, size: 14),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  color: Colors.white.withOpacity(0.86),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            amount,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _rekapStatCard({
+    required String label,
+    required String value,
+    required IconData icon,
+    required Color color,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: Icon(icon, color: color, size: 20),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(color: _textMuted, fontSize: 11),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: _textDark,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // TAB 3: PROFIL ADMIN
+  // ============================================================
+
   Widget _buildProfilAdminPage() {
     final total = widget.transaksiList.length;
-    // Jumlah pesanan di tahap Selesai.
     final selesai = _countByIndex(4);
-    // Sisanya masih diproses.
     final aktif = total - selesai;
 
     return _GradientShell(
@@ -1723,7 +2369,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
               icon: Icons.badge_outlined,
               color: const Color(0xFF3986F6),
               title: 'Hak akses',
-              subtitle: 'Kelola antrean, ubah status, hapus pesanan',
+              subtitle: 'Kelola antrean, ubah status, pembukuan, hapus pesanan',
             ),
             _profileTile(
               icon: Icons.info_outline_rounded,
@@ -1758,7 +2404,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
     );
   }
 
-  // Bagian atas profil: avatar admin, nama, dan lencana peran.
   Widget _buildProfileHeader() {
     return Row(
       children: [
@@ -1836,7 +2481,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
     );
   }
 
-  // Statistik: total pesanan, masih diproses, selesai, dan total nilai pesanan.
   Widget _buildProfileStats({
     required int total,
     required int aktif,
@@ -1911,7 +2555,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
     );
   }
 
-  // Mengelompokkan beberapa baris profil dalam satu kartu dengan garis pemisah.
   Widget _profileGroup(List<Widget> tiles) {
     final children = <Widget>[];
     for (var i = 0; i < tiles.length; i++) {
@@ -1946,7 +2589,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
     );
   }
 
-  // Satu baris informasi profil: ikon, judul, dan subjudul.
   Widget _profileTile({
     required IconData icon,
     required Color color,

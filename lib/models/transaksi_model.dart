@@ -9,6 +9,7 @@ class TransaksiLaundry {
   final String metodePengambilan; // 'Diantar Kurir' atau 'Ambil Sendiri'
   final String? alamat;
   final String? catatan;
+  final DateTime tanggal;
 
   TransaksiLaundry({
     required this.id,
@@ -21,5 +22,6 @@ class TransaksiLaundry {
     required this.metodePengambilan,
     this.alamat,
     this.catatan,
-  });
+    DateTime? tanggal,
+  }) : tanggal = tanggal ?? DateTime.now();
 }
